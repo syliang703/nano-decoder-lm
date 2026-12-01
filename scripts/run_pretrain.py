@@ -1,16 +1,43 @@
+import argparse
 import numpy as np
 import math
 import os
 import torch
 from torch.utils.data import DataLoader
+from torch.optim.lr_scheduler import LambdaLR
 from src.checkpoint import save_checkpoint, load_checkpoint
 from src.dataset import PretrainedDataset
 from src.model import NanoTransformer
 from src.train import configure_optimizers, train_step, estimate_loss, generate_sample_text
 from src.tokenizer import Tokenizer
 
+def get_args():
+    parser = argparse.ArgumentParser(description="Extended pre-training")
+    parser.add_argument("--max_steps", type=int, default=20000, help="Total extended pre-training steps")
+    parser.add_argument("--warmup_steps", type=int, default=1000, help="Steps for linear learning rate warmup")
+    parser.add_argument("--learning_rate", type=float, default=3e-4, help="Peak learning rate")
+    parser.add_argument("--min_lr_ratio", type=float, default=0.1, help="Minimum learning rate ratio")
+    parser.add_argument("--save_interval", type=int, default=2500, help="Steps between model checkpoints")
+    parser.add_argument("--eval_interval", type=int, default=500, help="Steps between validation loss checks")
+
+    return parser.parse_args()
+
+def create_cosine_scheduler_with_warmup(optimizer: torch.optim.Optimizer,
+                                        warmup_steps: int,
+                                        max_steps: int,
+                                        min_lr_ratio: float=0.1):
+    def lr_lambda(current_step: int):
+        if current_step < warmup_steps:
+            return float(current_step) / float(max(1, warmup_steps))
+        progress = float(current_step - warmup_steps) / float(max(1, max_steps - warmup_steps))
+        return max(min_lr_ratio, 0.5 * (1.0 + math.cos(math.pi * progress)))
+
+    return LambdaLR(optimizer=optimizer, lr_lambda=lr_lambda)
+
 
 def main():
+    args = get_args()
+
     # 1. Hyperparameters & Configuration
     d_model = 512
     num_heads = 8
@@ -21,18 +48,22 @@ def main():
 
     batch_size = 32
     block_size = 256
-    learning_rate = 1e-4
+    learning_rate = args.learning_rate
+    min_lr_ratio = args.min_lr_ratio
+    warmup_steps = args.warmup_steps
     weight_decay = 0.1
     betas = (0.9, 0.95)
     grad_clip = 0.5
-    max_iters = 5000
-    eval_interval = 200
+    max_steps = args.max_steps
+    eval_interval = args.eval_interval
+    save_interval = args.save_interval
 
     temperature = 0.8
     top_k = 50
     top_p = 0.9
 
     global_step = 0
+    loss_eval = 0.0
 
     if torch.cuda.is_available():
         device = 'cuda'
@@ -72,7 +103,12 @@ def main():
                                      device_type=device_type
                                      )
 
-    checkpoint_path = "checkpoints/checkpoint_4799.pt"
+    lr_scheduler = create_cosine_scheduler_with_warmup(optimizer=optimizer,
+                                                       warmup_steps=warmup_steps,
+                                                       max_steps=max_steps,
+                                                       min_lr_ratio=min_lr_ratio)
+
+    checkpoint_path = "checkpoints/checkpoint_xx.pt"
 
     if os.path.exists(checkpoint_path):
         _, checkpoint = load_checkpoint(filepath=checkpoint_path,
@@ -96,9 +132,9 @@ def main():
 
     model.train()
 
-    while global_step < max_iters:
+    while global_step < max_steps:
         for x, y in train_dataloader:
-            if global_step >= max_iters:
+            if global_step >= max_steps:
                 break
 
             x, y = x.to(device), y.to(device)
@@ -137,26 +173,27 @@ def main():
             if (global_step + 1) % eval_interval == 0:
                 model.eval()
                 loss_eval = estimate_loss(model=model,
-                                        eval_dataloader=val_dataloader,
-                                        device_type=device_type
-                                        )
+                                          eval_dataloader=val_dataloader,
+                                          device_type=device_type
+                                          )
                 model.train()
 
                 print(f"Step: {global_step} | Train Loss: {loss:.4f} | Val Loss: {loss_eval:.4f}")
 
                 sample_output_tokens = generate_sample_text(model=model,
-                                                    prompt_tokens=sample_input_tokens,
-                                                    max_new_tokens=30,
-                                                    temperature=temperature,
-                                                    top_k=top_k,
-                                                    top_p=top_p,
-                                                    device=device
-                                                    )
+                                                            prompt_tokens=sample_input_tokens,
+                                                            max_new_tokens=30,
+                                                            temperature=temperature,
+                                                            top_k=top_k,
+                                                            top_p=top_p,
+                                                            device=device
+                                                            )
 
                 sample_output = tokenizer.decode(ids=sample_output_tokens[0])
 
                 print(f"Sample output: {sample_output}")
 
+            if (global_step + 1) % save_interval == 0:
                 save_checkpoint(model=model,
                                 optimizer=optimizer,
                                 iteration=global_step,
@@ -172,6 +209,7 @@ def main():
                                 )
 
             global_step += 1
+            lr_scheduler.step()
 
 
 if __name__ == "__main__":
