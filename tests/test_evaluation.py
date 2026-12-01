@@ -19,7 +19,7 @@ def dummy_bin_file(tmp_path) -> str:
 
 def test_estimate_loss_preserves_weights(dummy_bin_file):
     """Verifies that estimate_loss computes evaluation loss without modifying model weights."""
-    # TODO: Initialize model and dummy eval data loader
+
     vocab_size = 100
 
     model = NanoTransformer(
@@ -36,17 +36,14 @@ def test_estimate_loss_preserves_weights(dummy_bin_file):
     eval_data = PretrainedDataset(bin_path=dummy_bin_file, block_size=block_size)
     eval_dataloader = DataLoader(eval_data, batch_size=2)
 
-    # TODO: Capture original model weights state dict
     original_model_weights = {k: v.clone() for k, v in model.state_dict().items()}
 
-    # TODO: Run estimate_loss
     avg_loss = estimate_loss(model=model,
                              eval_dataloader=eval_dataloader,
                              device_type='cpu',
-                             ptdtype=torch.float32,
                              max_eval_iters=5
                              )
-    # TODO: Assert model weights are identical and output loss is a valid float
+
     current_weights = model.state_dict()
 
     for key in original_model_weights:

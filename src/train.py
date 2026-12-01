@@ -70,13 +70,15 @@ def train_step(
     x: torch.Tensor,
     y: torch.Tensor,
     grad_clip: float,
+    ptdtype: torch.dtype,
     device_type: str
 ) -> float:
     """Executes a single forward, backward, gradient clipping, and optimizer step under AMP."""
     optimizer.zero_grad(set_to_none=True)
 
-    logits = model(x)
-    loss = F.cross_entropy(logits.view(-1, logits.size(-1)), y.view(-1))
+    with torch.amp.autocast(device_type=device_type, dtype=ptdtype):
+        logits = model(x)
+        loss = F.cross_entropy(logits.view(-1, logits.size(-1)), y.view(-1))
 
     loss.backward()
     torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
@@ -84,6 +86,7 @@ def train_step(
     optimizer.step()
 
     return loss.item()
+
 
 def train_model():
     """Main training orchestrator for nano-decoder-lm."""
@@ -151,7 +154,7 @@ def estimate_loss(
     model: nn.Module,
     eval_dataloader: DataLoader,
     device_type: str,
-    max_eval_iters: int = 50,
+    max_eval_iters: int = 50
 ) -> float:
     """Computes average cross-entropy loss over validation/evaluation batches without gradient updates."""
     model.eval()

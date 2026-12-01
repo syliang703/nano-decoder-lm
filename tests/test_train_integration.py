@@ -67,6 +67,6 @@ def test_end_to_end_training_smoke(tiny_training_bin, tmp_path):
     checkpoint3_path = str(tmp_path / "checkpoint_3.pt")
     assert os.path.exists(checkpoint3_path)
 
-    checkpoint3 = load_checkpoint(filepath=checkpoint3_path, model = model)
+    _, checkpoint3 = load_checkpoint(filepath=checkpoint3_path, model = model)
     assert 'loss' in checkpoint3
     assert losses[3] == checkpoint3['loss']
